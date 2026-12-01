@@ -19,6 +19,7 @@ struct StudentContentView: View {
     private let primaryColor = Color(red: 0.145, green: 0.388, blue: 0.922)
     private let borderColor = Color(red: 0.886, green: 0.910, blue: 0.941)
     private let textColor = Color(red: 0.059, green: 0.090, blue: 0.165)
+    private let mutedColor = Color(red: 0.392, green: 0.455, blue: 0.545)
     private let greenColor = Color(red: 0.082, green: 0.502, blue: 0.239)
 
     var body: some View {
@@ -50,6 +51,7 @@ struct StudentContentView: View {
                 .transition(.opacity)
             }
         }
+        .preferredColorScheme(.light)
         .onAppear {
             if inputText.isEmpty && !savedCode.isEmpty { inputText = savedCode }
             discovery.startScan()
@@ -105,8 +107,7 @@ struct StudentContentView: View {
     private var connectScreen: some View {
         ScrollView {
             VStack {
-                Spacer(minLength: 40)
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 10) {
                         Text("К")
                             .font(.headline.bold())
@@ -148,7 +149,7 @@ struct StudentContentView: View {
                                 ProgressView().scaleEffect(0.85)
                                 Text("Поиск сервера учителя в сети...")
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(mutedColor)
                             }
                         }
 
@@ -165,9 +166,10 @@ struct StudentContentView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Код класса (или автопоиск выше)")
                             .font(.caption.weight(.medium))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(mutedColor)
 
                         TextField("Код с экрана учителя, напр. AEC5", text: $inputText)
+                            .foregroundColor(textColor)
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .disableAutocorrection(true)
@@ -207,16 +209,19 @@ struct StudentContentView: View {
                         .cornerRadius(10)
                     }
                 }
-                .padding(24)
+                .padding(20)
                 .background(Color.white)
                 .cornerRadius(16)
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(borderColor, lineWidth: 1))
                 .shadow(color: Color.black.opacity(0.05), radius: 8, y: 3)
                 .frame(maxWidth: 440)
-                Spacer(minLength: 40)
             }
-            .padding(20)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 24)
             .frame(maxWidth: .infinity)
+        }
+        .onTapGesture {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
     }
 

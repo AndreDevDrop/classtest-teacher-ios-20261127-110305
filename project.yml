@@ -14,8 +14,6 @@ targets:
       - path: WebStatic
         type: folder
         buildPhase: resources
-    info:
-      path: ClassTestTeacher/Info.plist
     dependencies:
       - sdk: libsqlite3.tbd
     settings:
@@ -37,8 +35,6 @@ targets:
     sources:
       - path: ClassTestStudent
       - path: Shared
-    info:
-      path: ClassTestStudent/Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.classtest.student

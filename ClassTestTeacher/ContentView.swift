@@ -70,6 +70,7 @@ struct ContentView: View {
                 .transition(.opacity)
             }
         }
+        .preferredColorScheme(.light)
         .onAppear {
             if remoteInput.isEmpty && !savedRemoteUrl.isEmpty { remoteInput = savedRemoteUrl }
             server.refreshEndpoints()
@@ -198,6 +199,7 @@ struct ContentView: View {
                         .foregroundColor(textColor)
 
                     TextField("Код класса, напр. AEC5", text: $remoteInput)
+                        .foregroundColor(textColor)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
