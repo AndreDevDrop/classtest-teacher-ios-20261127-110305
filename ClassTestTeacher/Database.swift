@@ -671,7 +671,7 @@ final class Database {
 
     // MARK: - Student Logic
 
-    private func buildStudentQuestions(questions: [[String: Any]], qOrder: [String], optOrders: [String: [Int]]) -> [[String: Any]] {
+    private func buildStudentQuestions(questions: [[String: Any]], qOrder: [String], optOrders: [String: [Int]], includeAnswers: Bool = false) -> [[String: Any]] {
         var qMap: [String: [String: Any]] = [:]
         for q in questions { qMap[strVal(q, "id")] = q }
         var out: [[String: Any]] = []
@@ -683,6 +683,26 @@ final class Database {
                 let rawOpts = ((q["options"] as? [Any]) ?? []).map { String(describing: $0) }
                 let order = optOrders[qid] ?? Array(0..<rawOpts.count)
                 item["options"] = order.compactMap { ($0 >= 0 && $0 < rawOpts.count) ? ["index": $0, "text": rawOpts[$0]] : nil }
+                if includeAnswers {
+                    let corrRaw: [Int]
+                    if let arr = q["correct"] as? [Any] {
+                        corrRaw = arr.compactMap { ($0 as? Int) ?? ($0 as? Double).map(Int.init) }
+                    } else if let one = q["correct"] as? Int {
+                        corrRaw = [one]
+                    } else {
+                        corrRaw = []
+                    }
+                    if qtype == "single" {
+                        let cIdx = corrRaw.first ?? -1
+                        item["correct_answer"] = (cIdx >= 0 && cIdx < rawOpts.count) ? rawOpts[cIdx] : ""
+                    } else {
+                        let corrSet = Set(corrRaw)
+                        let ordered = order.compactMap { ($0 >= 0 && $0 < rawOpts.count && corrSet.contains($0)) ? rawOpts[$0] : nil }
+                        item["correct_answer"] = ordered.joined(separator: "; ")
+                    }
+                }
+            } else if includeAnswers {
+                item["correct_answer"] = strVal(q, "acceptedText")
             }
             out.append(item)
         }
@@ -705,7 +725,7 @@ final class Database {
         return cnt
     }
 
-    func getStudentStatus(token: String) -> [String: Any] {
+    func getStudentStatus(token: String, includeAnswers: Bool = false) -> [String: Any] {
         let sess = getActiveSessionRow()
         var attempt: [String: Any]? = nil
 
@@ -772,7 +792,7 @@ final class Database {
             "grade": strVal(att, "grade"),
             "violation_reason": strVal(att, "violation_reason"),
             "remaining_seconds": computeRemainingSeconds(session: sess, attempt: att),
-            "questions": st == "in_progress" ? buildStudentQuestions(questions: questions, qOrder: qOrder, optOrders: optOrders) : []
+            "questions": st == "in_progress" ? buildStudentQuestions(questions: questions, qOrder: qOrder, optOrders: optOrders, includeAnswers: includeAnswers) : []
         ]
         return ["active": true, "session": sessPublic, "attempt": attPublic]
     }

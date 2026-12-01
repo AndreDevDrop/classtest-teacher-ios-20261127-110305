@@ -8,8 +8,6 @@
     tab: 'live', // live | tests | groups | journal | settings
     network: { ips: ['127.0.0.1'], port: 8000 },
     selectedIpIndex: 0,
-    tunnelAutoPicked: false,
-    tunnelTimer: null,
     groups: [],
     tests: [],
     session: null,
@@ -90,40 +88,13 @@
   }
 
   function getStudentUrl() {
-    const n = state.network;
-    if (n.public_url && state.selectedIpIndex === n.ips.length) return n.public_url;
-    const ip = n.ips[state.selectedIpIndex] || n.ips[0] || '127.0.0.1';
-    return `http://${ip}:${n.port}`;
+    const ip = state.network.ips[state.selectedIpIndex] || state.network.ips[0] || '127.0.0.1';
+    return `http://${ip}:${state.network.port}`;
   }
 
-  // Интернет-ссылка (для сетей, где телефоны не видят ноутбук): как только появилась — выбираем её
-  function applyNetwork(net) {
-    state.network = net;
-    if (net.public_url && !state.tunnelAutoPicked) {
-      state.tunnelAutoPicked = true;
-      state.selectedIpIndex = net.ips.length;
-    }
-  }
-
-  function tunnelNote(n) {
-    if (n.tunnel_status === 'starting') return 'Запускается интернет-ссылка…';
-    if (n.tunnel_status === 'missing') return 'Интернет-ссылка не запущена: рядом с server.py нет cloudflared';
-    if (n.tunnel_status === 'failed') return 'Не удалось запустить интернет-ссылку';
-    return '';
-  }
-
-  function watchTunnel() {
-    if (state.tunnelTimer || state.network.tunnel_status !== 'starting') return;
-    state.tunnelTimer = setInterval(async () => {
-      try {
-        applyNetwork(await api('/api/network'));
-        if (state.network.tunnel_status !== 'starting') {
-          clearInterval(state.tunnelTimer);
-          state.tunnelTimer = null;
-        }
-        if (state.tab === 'live' && state.session) renderTabContent();
-      } catch {}
-    }, 3000);
+  function getRoomCode() {
+    const codes = state.network.codes || [];
+    return codes[state.selectedIpIndex] || codes[0] || '';
   }
 
   // -------------------------------------------------------------------------
@@ -180,8 +151,7 @@
       api('/api/session/active'),
       api('/api/settings'),
     ]);
-    applyNetwork(net);
-    watchTunnel();
+    state.network = net;
     state.groups = grps.groups || [];
     state.tests = tsts.tests || [];
     state.session = sess.session;
@@ -459,6 +429,7 @@
     const alerts = state.attempts.filter((a) => a.status === 'violated' && !a.alert_dismissed);
 
     const url = getStudentUrl();
+    const roomCode = getRoomCode();
     const qrSrc = `/api/qr?text=${encodeURIComponent(url)}`;
 
     // Сортировка: сначала нарушения, потом в процессе, потом сдавшие
@@ -497,23 +468,26 @@
             <img src="${qrSrc}" alt="QR">
           </div>
           <div>
-            <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:3px">Адрес для учеников</div>
-            <div class="lan-url">${esc(url)}</div>
-            ${tunnelNote(state.network) ? `<div style="font-size:12px;color:var(--text-muted);margin-top:2px">${esc(tunnelNote(state.network))}</div>` : ''}
+            ${
+              roomCode
+                ? `<div style="font-size:12.5px;color:var(--text-muted);margin-bottom:2px">Код подключения (без IP)</div>
+                   <div class="lan-url" style="font-size:24px;letter-spacing:0.08em">${esc(roomCode)}</div>
+                   <div style="font-size:12px;color:var(--text-muted);margin-top:2px">Автопоиск в приложении или QR · Браузер: ${esc(url)}</div>`
+                : `<div style="font-size:12.5px;color:var(--text-muted);margin-bottom:3px">Адрес для учеников</div>
+                   <div class="lan-url">${esc(url)}</div>`
+            }
             <div class="row" style="margin-top:8px;gap:8px">
-              <button id="copyUrlBtn" class="btn btn-sm">Копировать</button>
+              <button id="copyUrlBtn" class="btn btn-sm">${roomCode ? 'Копировать код' : 'Копировать'}</button>
               <button id="bigQrBtn" class="btn btn-sm">Крупный QR</button>
               ${
-                state.network.ips.length > 1 || state.network.public_url
+                state.network.ips.length > 1
                   ? `<select id="ipSelect" class="select" style="width:auto;padding:5px 10px;font-size:13px">
                       ${state.network.ips
-                        .map((ip, i) => `<option value="${i}" ${i === state.selectedIpIndex ? 'selected' : ''}>${esc(ip)}</option>`)
+                        .map((ip, i) => {
+                          const c = (state.network.codes || [])[i];
+                          return `<option value="${i}" ${i === state.selectedIpIndex ? 'selected' : ''}>Сеть ${i + 1}${c ? ' (' + esc(c) + ')' : ''}</option>`;
+                        })
                         .join('')}
-                      ${
-                        state.network.public_url
-                          ? `<option value="${state.network.ips.length}" ${state.selectedIpIndex === state.network.ips.length ? 'selected' : ''}>🌐 Через интернет</option>`
-                          : ''
-                      }
                     </select>`
                   : ''
               }
@@ -605,11 +579,12 @@
     });
 
     document.getElementById('copyUrlBtn').addEventListener('click', async () => {
+      const toCopy = roomCode || url;
       try {
-        await navigator.clipboard.writeText(url);
-        toast('Адрес скопирован', 'success');
+        await navigator.clipboard.writeText(toCopy);
+        toast(roomCode ? 'Код класса скопирован' : 'Адрес скопирован', 'success');
       } catch {
-        toast(url);
+        toast(toCopy);
       }
     });
 
@@ -618,7 +593,12 @@
         <div class="modal-backdrop" id="qrBackdrop">
           <div class="qr-modal-box">
             <img src="${qrSrc}" alt="QR">
-            <div class="qr-modal-url">${esc(url)}</div>
+            ${
+              roomCode
+                ? `<div style="font-size:13px;color:var(--text-muted);margin-bottom:4px">Код класса</div>
+                   <div class="qr-modal-url" style="font-size:32px;letter-spacing:0.1em;color:var(--primary)">${esc(roomCode)}</div>`
+                : `<div class="qr-modal-url">${esc(url)}</div>`
+            }
             <button id="closeQrBtn" class="btn" style="margin-top:18px">Закрыть</button>
           </div>
         </div>`;

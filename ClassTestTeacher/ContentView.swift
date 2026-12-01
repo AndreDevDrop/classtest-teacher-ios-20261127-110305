@@ -20,17 +20,26 @@ struct ContentView: View {
     @State private var copiedToast: Bool = false
     @State private var selectedEndpointIndex: Int = 0
     @State private var webViewReloadId = UUID()
+    @State private var bgTaskId: UIBackgroundTaskIdentifier = .invalid
 
     private let bgColor = Color(red: 0.965, green: 0.973, blue: 0.984)
     private let primaryColor = Color(red: 0.145, green: 0.388, blue: 0.922)
     private let borderColor = Color(red: 0.886, green: 0.910, blue: 0.941)
     private let textColor = Color(red: 0.059, green: 0.090, blue: 0.165)
 
-    private var currentStudentURL: String {
+    private var currentEndpointIP: String {
         if server.endpoints.indices.contains(selectedEndpointIndex) {
-            return "http://\(server.endpoints[selectedEndpointIndex].ip):\(server.port)"
+            return server.endpoints[selectedEndpointIndex].ip
         }
-        return server.primaryStudentURL
+        return server.endpoints.first?.ip ?? NetworkUtils.getLocalIPs().first ?? "127.0.0.1"
+    }
+
+    private var currentStudentURL: String {
+        "http://\(currentEndpointIP):\(server.port)"
+    }
+
+    private var currentRoomCode: String {
+        RoomCode.encode(ip: currentEndpointIP, port: server.port)
     }
 
     var body: some View {
@@ -49,7 +58,7 @@ struct ContentView: View {
             if copiedToast {
                 VStack {
                     Spacer()
-                    Text("Адрес скопирован")
+                    Text("Код скопирован")
                         .font(.subheadline.weight(.medium))
                         .foregroundColor(.white)
                         .padding(.horizontal, 16)
@@ -67,6 +76,12 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             server.refreshEndpoints()
+            endBgTask()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            if server.isRunning {
+                beginBgTask()
+            }
         }
         .sheet(isPresented: $showQRSheet) { qrModalSheet }
         .sheet(isPresented: $showScanner) {
@@ -103,7 +118,7 @@ struct ContentView: View {
                             Text("КлассТест Учитель")
                                 .font(.title3.bold())
                                 .foregroundColor(textColor)
-                            Text("Хост прямо на iPhone")
+                            Text("Автономный сервер без ПК и Python")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         }
@@ -111,7 +126,7 @@ struct ContentView: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text("Сети iPhone")
+                            Text("Код подключения (Точка доступа / Wi-Fi)")
                                 .font(.caption.weight(.medium))
                                 .foregroundColor(.secondary)
                             Spacer()
@@ -121,7 +136,7 @@ struct ContentView: View {
                         }
 
                         if server.endpoints.isEmpty {
-                            Text("Включите Wi-Fi или «Режим модема» в Настройках iPhone")
+                            Text("Включите «Режим модема» (Точку доступа) или Wi-Fi в Настройках iPhone")
                                 .font(.footnote)
                                 .foregroundColor(.orange)
                                 .padding(10)
@@ -130,18 +145,19 @@ struct ContentView: View {
                                 .cornerRadius(8)
                         } else {
                             ForEach(server.endpoints) { ep in
+                                let code = RoomCode.encode(ip: ep.ip, port: server.port)
                                 HStack {
                                     Circle().fill(Color.green).frame(width: 8, height: 8)
                                     Text(ep.label)
                                         .font(.footnote.weight(.semibold))
                                         .foregroundColor(textColor)
                                     Spacer()
-                                    Text("http://\(ep.ip):8000")
-                                        .font(.system(.footnote, design: .monospaced))
+                                    Text(code.isEmpty ? ep.ip : "Код: \(code)")
+                                        .font(.system(.subheadline, design: .monospaced).bold())
                                         .foregroundColor(primaryColor)
                                 }
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
+                                .padding(.vertical, 9)
                                 .background(bgColor)
                                 .cornerRadius(8)
                             }
@@ -155,7 +171,7 @@ struct ContentView: View {
                     Button(action: startLocalHost) {
                         HStack(spacing: 8) {
                             Image(systemName: "play.fill")
-                            Text("Запустить хост на iPhone")
+                            Text("Запустить сервер на iPhone")
                                 .font(.body.weight(.semibold))
                         }
                         .foregroundColor(.white)
@@ -165,7 +181,7 @@ struct ContentView: View {
                         .cornerRadius(10)
                     }
 
-                    Text("Если в Wi-Fi колледжа включена изоляция клиентов, включите «Режим модема» на iPhone — ученики подключатся напрямую без интернета.")
+                    Text("Включите «Режим модема» на iPhone — ученики подключатся к вашей точке доступа и войдут в приложение в 1 нажатие (или по коду класса / QR) без ввода IP и без интернета.")
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -177,11 +193,11 @@ struct ContentView: View {
                 .shadow(color: Color.black.opacity(0.04), radius: 6, y: 2)
 
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Подключиться к серверу на ноутбуке")
+                    Text("Или подключиться к другому серверу")
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(textColor)
 
-                    TextField("192.168.1.45:8000", text: $remoteInput)
+                    TextField("Код класса, напр. AEC5", text: $remoteInput)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
@@ -192,7 +208,7 @@ struct ContentView: View {
 
                     HStack(spacing: 10) {
                         Button(action: connectRemote) {
-                            Text("Открыть панель ПК")
+                            Text("Открыть панель")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundColor(primaryColor)
                                 .frame(maxWidth: .infinity)
@@ -228,9 +244,9 @@ struct ContentView: View {
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
                     Circle().fill(Color.green).frame(width: 9, height: 9)
-                    Button(action: copyCurrentAddress) {
-                        Text(currentStudentURL.replacingOccurrences(of: "http://", with: ""))
-                            .font(.system(.caption, design: .monospaced).weight(.semibold))
+                    Button(action: copyCurrentCode) {
+                        Text(currentRoomCode.isEmpty ? "Сервер активен" : "Код: \(currentRoomCode)")
+                            .font(.system(.subheadline, design: .monospaced).bold())
                             .foregroundColor(textColor)
                             .lineLimit(1)
                     }
@@ -242,7 +258,7 @@ struct ContentView: View {
                 }) {
                     HStack(spacing: 4) {
                         Image(systemName: "qrcode")
-                        Text("QR")
+                        Text("QR / Код")
                     }
                     .font(.caption.weight(.semibold))
                     .foregroundColor(primaryColor)
@@ -277,8 +293,8 @@ struct ContentView: View {
     private func remoteScreen(url: String) -> some View {
         VStack(spacing: 0) {
             HStack {
-                Text("ПК: \(url.replacingOccurrences(of: "http://", with: "").replacingOccurrences(of: "https://", with: ""))")
-                    .font(.caption)
+                Text(RoomCode.friendlyLabel(for: url))
+                    .font(.caption.weight(.semibold))
                     .foregroundColor(.secondary)
                     .lineLimit(1)
                 Spacer()
@@ -302,11 +318,12 @@ struct ContentView: View {
 
     private var qrModalSheet: some View {
         NavigationView {
-            VStack(spacing: 18) {
+            VStack(spacing: 16) {
                 if server.endpoints.count > 1 {
                     Picker("Сеть", selection: $selectedEndpointIndex) {
                         ForEach(Array(server.endpoints.enumerated()), id: \.offset) { idx, ep in
-                            Text("\(ep.label) (\(ep.ip))").tag(idx)
+                            let c = RoomCode.encode(ip: ep.ip, port: server.port)
+                            Text(c.isEmpty ? ep.label : "\(ep.label) (\(c))").tag(idx)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -318,21 +335,32 @@ struct ContentView: View {
                         .interpolation(.none)
                         .resizable()
                         .scaledToFit()
-                        .frame(maxWidth: 300, maxHeight: 300)
+                        .frame(maxWidth: 280, maxHeight: 280)
                         .background(Color.white)
                         .cornerRadius(12)
                         .shadow(color: Color.black.opacity(0.08), radius: 8, y: 3)
                 }
 
-                Text(currentStudentURL)
-                    .font(.system(.title3, design: .monospaced).bold())
-                    .foregroundColor(textColor)
+                if !currentRoomCode.isEmpty {
+                    VStack(spacing: 4) {
+                        Text("Код класса (без IP)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Text(currentRoomCode)
+                            .font(.system(size: 34, weight: .bold, design: .monospaced))
+                            .foregroundColor(primaryColor)
+                    }
+                }
+
+                Text("В приложении учеников сервер также определяется автоматически в 1 нажатие.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal)
+                    .padding(.horizontal, 24)
 
                 HStack(spacing: 12) {
-                    Button(action: copyCurrentAddress) {
-                        Label("Копировать", systemImage: "doc.on.doc")
+                    Button(action: copyCurrentCode) {
+                        Label("Копировать код", systemImage: "doc.on.doc")
                             .font(.subheadline.weight(.semibold))
                             .foregroundColor(.white)
                             .padding(.horizontal, 18)
@@ -342,7 +370,7 @@ struct ContentView: View {
                     }
 
                     Button(action: { server.refreshEndpoints() }) {
-                        Label("Обновить IP", systemImage: "arrow.clockwise")
+                        Label("Обновить", systemImage: "arrow.clockwise")
                             .font(.subheadline.weight(.medium))
                             .foregroundColor(textColor)
                             .padding(.horizontal, 16)
@@ -387,12 +415,13 @@ struct ContentView: View {
 
     private func stopLocalHost() {
         server.stop()
+        endBgTask()
         UIApplication.shared.isIdleTimerDisabled = false
         mode = .home
     }
 
-    private func copyCurrentAddress() {
-        UIPasteboard.general.string = currentStudentURL
+    private func copyCurrentCode() {
+        UIPasteboard.general.string = currentRoomCode.isEmpty ? currentStudentURL : currentRoomCode
         withAnimation { copiedToast = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
             withAnimation { copiedToast = false }
@@ -400,20 +429,31 @@ struct ContentView: View {
     }
 
     private func connectRemote() {
-        var s = remoteInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else {
-            errorMsg = "Введите адрес сервера на ПК, например 192.168.1.45:8000"
+        let resolved = RoomCode.resolveInput(remoteInput)
+        guard !resolved.isEmpty else {
+            errorMsg = "Введите код класса, например AEC5"
             return
         }
-        if !s.lowercased().hasPrefix("http://") && !s.lowercased().hasPrefix("https://") {
-            s = "http://" + s
-        }
-        while s.hasSuffix("/") { s.removeLast() }
-        let teacherUrl = s.hasSuffix("/teacher") ? s : s + "/teacher"
+        let teacherUrl = resolved.hasSuffix("/teacher") ? resolved : resolved + "/teacher"
         errorMsg = nil
-        savedRemoteUrl = s
-        remoteInput = s
+        let friendly = RoomCode.friendlyCode(for: resolved)
+        savedRemoteUrl = friendly.isEmpty ? resolved : friendly
+        remoteInput = savedRemoteUrl
         webViewReloadId = UUID()
         mode = .remotePC(teacherUrl)
+    }
+
+    private func beginBgTask() {
+        guard bgTaskId == .invalid else { return }
+        bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "ClassTestServer") {
+            self.endBgTask()
+        }
+    }
+
+    private func endBgTask() {
+        if bgTaskId != .invalid {
+            UIApplication.shared.endBackgroundTask(bgTaskId)
+            bgTaskId = .invalid
+        }
     }
 }

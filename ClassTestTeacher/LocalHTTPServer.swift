@@ -12,8 +12,11 @@ final class LocalHTTPServer: ObservableObject {
     let db = Database()
     private var broker = EventBroker()
     private var listenFD: Int32 = -1
+    private var udpFD: Int32 = -1
+    private var bonjourService: NetService? = nil
     private let stateLock = NSLock()
     private let acceptQueue = DispatchQueue(label: "com.classtest.teacher.accept", qos: .userInitiated)
+    private let udpQueue = DispatchQueue(label: "com.classtest.teacher.udp", qos: .utility)
     private var localAuthToken: String = ""
 
     init() {
@@ -113,22 +116,96 @@ final class LocalHTTPServer: ObservableObject {
         acceptQueue.async { [weak self] in
             self?.acceptLoop(serverFD: boundFD)
         }
+        startDiscovery(boundPort: boundPort)
         return true
+    }
+
+    private func startDiscovery(boundPort: Int) {
+        DispatchQueue.main.async {
+            self.bonjourService?.stop()
+            let svc = NetService(domain: "local.", type: "_classtest._tcp.", name: "ClassTest", port: Int32(boundPort))
+            svc.includesPeerToPeer = true
+            svc.publish()
+            self.bonjourService = svc
+        }
+
+        udpQueue.async { [weak self] in
+            guard let self else { return }
+            let ufd = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
+            if ufd < 0 { return }
+            var yes: Int32 = 1
+            Darwin.setsockopt(ufd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+            Darwin.setsockopt(ufd, SOL_SOCKET, SO_REUSEPORT, &yes, socklen_t(MemoryLayout<Int32>.size))
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = in_port_t(UInt16(48000)).bigEndian
+            addr.sin_addr = in_addr(s_addr: in_addr_t(0))
+            let bres = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.bind(ufd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            if bres != 0 {
+                Darwin.close(ufd)
+                return
+            }
+            self.stateLock.lock()
+            self.udpFD = ufd
+            self.stateLock.unlock()
+
+            var buf = [UInt8](repeating: 0, count: 512)
+            while true {
+                var fromAddr = sockaddr_in()
+                var fromLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+                let n = withUnsafeMutablePointer(to: &fromAddr) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        Darwin.recvfrom(ufd, &buf, buf.count, 0, $0, &fromLen)
+                    }
+                }
+                if n <= 0 {
+                    self.stateLock.lock()
+                    let open = (self.udpFD == ufd)
+                    self.stateLock.unlock()
+                    if !open { break }
+                    continue
+                }
+                let msg = String(bytes: buf[0..<n], encoding: .utf8) ?? ""
+                if msg.hasPrefix("CLASSTEST") {
+                    let reply = Data("{\"app\":\"classtest\",\"port\":\(boundPort),\"host\":\"ClassTest-iOS\"}".utf8)
+                    reply.withUnsafeBytes { raw in
+                        guard let base = raw.baseAddress else { return }
+                        withUnsafePointer(to: &fromAddr) {
+                            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                                _ = Darwin.sendto(ufd, base, reply.count, 0, sa, fromLen)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     func stop() {
         stateLock.lock()
         let fd = listenFD
         listenFD = -1
+        let ufd = udpFD
+        udpFD = -1
         stateLock.unlock()
 
         if fd >= 0 {
             Darwin.shutdown(fd, SHUT_RDWR)
             Darwin.close(fd)
         }
+        if ufd >= 0 {
+            Darwin.close(ufd)
+        }
         broker.stopAll()
 
         DispatchQueue.main.async {
+            self.bonjourService?.stop()
+            self.bonjourService = nil
             self.isRunning = false
         }
     }
@@ -368,11 +445,75 @@ final class LocalHTTPServer: ObservableObject {
         return index < segs.count ? Int(segs[index]) : nil
     }
 
+    private func renderSelyagin(fd: Int32) {
+        guard let root = Bundle.main.resourceURL?.appendingPathComponent("WebStatic"),
+              var html = try? String(contentsOf: root.appendingPathComponent("index.html"), encoding: .utf8) else {
+            sendJSON(fd: fd, status: 404, obj: ["error": "Not found"])
+            return
+        }
+        let addon = """
+          <style>
+            .selyagin-ans { margin:-8px 0 16px; padding:8px 12px; border-radius:var(--radius-sm,7px); background:var(--success-soft,#f0fdf4); border:1px solid var(--success-border,#bbf7d0); color:var(--success,#15803d); font-size:14px; line-height:1.45; }
+            .selyagin-ans.empty { background:var(--danger-soft,#fef2f2); border-color:var(--danger-border,#fecaca); color:var(--danger,#dc2626); }
+          </style>
+          <script>
+          (() => {
+            let qs = [];
+            const origFetch = window.fetch.bind(window);
+            window.fetch = async (input, init) => {
+              const url = typeof input === 'string' ? input : (input && input.url);
+              if (typeof url === 'string' && url.startsWith('/api/student/status')) {
+                const res = await origFetch('/api/selyagin/status' + url.slice('/api/student/status'.length), init);
+                try {
+                  const data = await res.clone().json();
+                  qs = (data && data.attempt && Array.isArray(data.attempt.questions)) ? data.attempt.questions : [];
+                  injectAnswer();
+                } catch {}
+                return res;
+              }
+              return origFetch(input, init);
+            };
+            function injectAnswer() {
+              const app = document.getElementById('app');
+              if (!app || app.querySelector('.selyagin-ans')) return;
+              const qText = app.querySelector('.exam-q-text');
+              const pill = app.querySelector('.q-pill.current');
+              if (!qText || !pill) return;
+              const q = qs[Number(pill.dataset.idx)];
+              if (!q) return;
+              const ans = String(q.correct_answer ?? '').trim();
+              const box = document.createElement('div');
+              box.className = 'selyagin-ans' + (ans ? '' : ' empty');
+              if (ans) {
+                box.textContent = 'Ответ: ';
+                const strong = document.createElement('strong');
+                strong.textContent = ans;
+                box.appendChild(strong);
+              } else {
+                box.textContent = 'Ответ не указан в ключе';
+              }
+              qText.insertAdjacentElement('afterend', box);
+            }
+            const appEl = document.getElementById('app');
+            if (appEl) new MutationObserver(injectAnswer).observe(appEl, { childList: true });
+          })();
+          </script>
+        """
+        let marker = "<script src=\"/static/student.js\"></script>"
+        if let r = html.range(of: marker) {
+            html.replaceSubrange(r, with: addon + "\n  " + marker)
+        } else if let r = html.range(of: "</body>") {
+            html.replaceSubrange(r, with: addon + "\n</body>")
+        }
+        sendBytes(fd: fd, status: 200, body: Data(html.utf8), contentType: "text/html; charset=utf-8")
+    }
+
     private func routeGET(fd: Int32, req: HTTPRequest) {
         let path = req.path
 
         if path == "/" || path == "/index.html" { return serveStatic(fd: fd, fileName: "index.html") }
         if path == "/teacher" || path == "/teacher/" || path == "/teacher.html" { return serveStatic(fd: fd, fileName: "teacher.html") }
+        if path == "/selyagin" || path == "/selyagin/" { return renderSelyagin(fd: fd) }
         if path.hasPrefix("/static/") { return serveStatic(fd: fd, fileName: String(path.dropFirst("/static/".count))) }
 
         // Авто-вход для встроенного WebView на iPhone учителя по секретному локальному токену
@@ -393,6 +534,9 @@ final class LocalHTTPServer: ObservableObject {
             return sendBytes(fd: fd, status: 302, body: Data(), contentType: "text/plain", extraHeaders: ["Location": "/teacher"])
         }
 
+        if path == "/api/ping" {
+            return sendJSON(fd: fd, obj: ["app": "classtest", "ok": true, "port": port])
+        }
         if path == "/api/qr" {
             let text = (req.query["text"]?.isEmpty == false) ? req.query["text"]! : primaryStudentURL
             return sendBytes(fd: fd, status: 200, body: NetworkUtils.generateQRPNG(text: text), contentType: "image/png")
@@ -402,15 +546,20 @@ final class LocalHTTPServer: ObservableObject {
         }
         if path == "/api/student/status" {
             let tok = (req.query["token"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return sendJSON(fd: fd, obj: db.getStudentStatus(token: tok))
+            return sendJSON(fd: fd, obj: db.getStudentStatus(token: tok, includeAnswers: false))
+        }
+        if path == "/api/selyagin/status" {
+            let tok = (req.query["token"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return sendJSON(fd: fd, obj: db.getStudentStatus(token: tok, includeAnswers: true))
         }
 
         if !requireTeacher(fd: fd, req: req) { return }
 
         if path == "/api/network" {
             let ips = NetworkUtils.getLocalIPs()
+            let codes = ips.map { RoomCode.encode(ip: $0, port: port) }
             refreshEndpoints()
-            return sendJSON(fd: fd, obj: ["ips": ips, "port": port, "public_url": "", "tunnel_status": "off"])
+            return sendJSON(fd: fd, obj: ["ips": ips, "codes": codes, "port": port, "public_url": "", "tunnel_status": "off"])
         }
         if path == "/api/groups" { return sendJSON(fd: fd, obj: ["groups": db.listGroups()]) }
         if path == "/api/tests" { return sendJSON(fd: fd, obj: ["tests": db.listTests()]) }

@@ -17,9 +17,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0</string>
+    <string>1.1</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>UIApplicationSceneManifest</key>
@@ -45,9 +45,13 @@
         <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_classtest._tcp</string>
+    </array>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Доступ к локальной сети нужен, чтобы iPhone работал сервером контрольных и принимал подключения учеников</string>
+    <string>Доступ к локальной сети нужен, чтобы iPhone работал сервером контрольных и ученики находили его автоматически</string>
     <key>NSCameraUsageDescription</key>
-    <string>Камера используется для подключения к серверу КлассТест на компьютере по QR-коду</string>
+    <string>Камера используется для подключения по QR-коду</string>
 </dict>
 </plist>

@@ -1,0 +1,70 @@
+name: Build ClassTest iOS Apps (Teacher + Student)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    name: Build Teacher & Student iOS IPAs
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build ClassTestTeacher (unsigned)
+        run: |
+          xcodebuild \
+            -project ClassTestSuite.xcodeproj \
+            -scheme ClassTestTeacher \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Build ClassTestStudent (unsigned)
+        run: |
+          xcodebuild \
+            -project ClassTestSuite.xcodeproj \
+            -scheme ClassTestStudent \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPAs
+        run: |
+          rm -rf Payload ClassTest-Teacher-iOS-unsigned.ipa ClassTest-Student-iOS-unsigned.ipa
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/ClassTestTeacher.app Payload/
+          zip -r ClassTest-Teacher-iOS-unsigned.ipa Payload
+
+          rm -rf Payload
+          mkdir -p Payload
+          cp -r build/Build/Products/Release-iphoneos/ClassTestStudent.app Payload/
+          zip -r ClassTest-Student-iOS-unsigned.ipa Payload
+
+      - name: Upload Teacher IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClassTest-Teacher-iOS-IPA
+          path: ClassTest-Teacher-iOS-unsigned.ipa
+
+      - name: Upload Student IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClassTest-Student-iOS-IPA
+          path: ClassTest-Student-iOS-unsigned.ipa
