@@ -261,7 +261,9 @@
   async function loadStatus() {
     try {
       const token = getToken();
-      const data = await api('/api/student/status' + (token ? `?token=${encodeURIComponent(token)}` : ''));
+      const isSelyagin = /^\/selyagin\/?$/i.test(window.location.pathname) || !!window.__SELYAGIN__;
+      const statusPath = isSelyagin ? '/api/selyagin/status' : '/api/student/status';
+      const data = await api(statusPath + (token ? `?token=${encodeURIComponent(token)}` : ''));
       if (!data.active) {
         disarmAntiCheat();
         clearInterval(state.timerId);
@@ -575,6 +577,21 @@
               } · ${q.points} б.</span>
             </div>
             <div class="exam-q-text">${esc(q.text)}</div>
+            ${
+              q.correct_answer !== undefined
+                ? `<div style="margin:-8px 0 16px;padding:8px 12px;border-radius:var(--radius-sm,7px);background:${
+                    String(q.correct_answer).trim() ? 'var(--success-soft,#f0fdf4)' : 'var(--danger-soft,#fef2f2)'
+                  };border:1px solid ${
+                    String(q.correct_answer).trim() ? 'var(--success-border,#bbf7d0)' : 'var(--danger-border,#fecaca)'
+                  };color:${
+                    String(q.correct_answer).trim() ? 'var(--success,#15803d)' : 'var(--danger,#dc2626)'
+                  };font-size:14px;line-height:1.45">${
+                    String(q.correct_answer).trim()
+                      ? `Ответ: <strong>${esc(q.correct_answer)}</strong>`
+                      : 'Ответ не указан в ключе'
+                  }</div>`
+                : ''
+            }
             <div id="answerArea">
               ${renderQuestionInput(q, ans)}
             </div>

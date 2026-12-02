@@ -686,8 +686,8 @@ final class Database {
                 if includeAnswers {
                     let corrRaw: [Int]
                     if let arr = q["correct"] as? [Any] {
-                        corrRaw = arr.compactMap { ($0 as? Int) ?? ($0 as? Double).map(Int.init) }
-                    } else if let one = q["correct"] as? Int {
+                        corrRaw = arr.compactMap { ($0 as? NSNumber)?.intValue ?? Int(String(describing: $0)) }
+                    } else if let one = (q["correct"] as? NSNumber)?.intValue ?? Int(String(describing: q["correct"] ?? "")) {
                         corrRaw = [one]
                     } else {
                         corrRaw = []

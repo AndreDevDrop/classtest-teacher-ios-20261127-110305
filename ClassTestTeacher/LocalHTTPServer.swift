@@ -451,54 +451,7 @@ final class LocalHTTPServer: ObservableObject {
             sendJSON(fd: fd, status: 404, obj: ["error": "Not found"])
             return
         }
-        let addon = """
-          <style>
-            .selyagin-ans { margin:-8px 0 16px; padding:8px 12px; border-radius:var(--radius-sm,7px); background:var(--success-soft,#f0fdf4); border:1px solid var(--success-border,#bbf7d0); color:var(--success,#15803d); font-size:14px; line-height:1.45; }
-            .selyagin-ans.empty { background:var(--danger-soft,#fef2f2); border-color:var(--danger-border,#fecaca); color:var(--danger,#dc2626); }
-          </style>
-          <script>
-          (() => {
-            let qs = [];
-            const origFetch = window.fetch.bind(window);
-            window.fetch = async (input, init) => {
-              const url = typeof input === 'string' ? input : (input && input.url);
-              if (typeof url === 'string' && url.startsWith('/api/student/status')) {
-                const res = await origFetch('/api/selyagin/status' + url.slice('/api/student/status'.length), init);
-                try {
-                  const data = await res.clone().json();
-                  qs = (data && data.attempt && Array.isArray(data.attempt.questions)) ? data.attempt.questions : [];
-                  injectAnswer();
-                } catch {}
-                return res;
-              }
-              return origFetch(input, init);
-            };
-            function injectAnswer() {
-              const app = document.getElementById('app');
-              if (!app || app.querySelector('.selyagin-ans')) return;
-              const qText = app.querySelector('.exam-q-text');
-              const pill = app.querySelector('.q-pill.current');
-              if (!qText || !pill) return;
-              const q = qs[Number(pill.dataset.idx)];
-              if (!q) return;
-              const ans = String(q.correct_answer ?? '').trim();
-              const box = document.createElement('div');
-              box.className = 'selyagin-ans' + (ans ? '' : ' empty');
-              if (ans) {
-                box.textContent = 'Ответ: ';
-                const strong = document.createElement('strong');
-                strong.textContent = ans;
-                box.appendChild(strong);
-              } else {
-                box.textContent = 'Ответ не указан в ключе';
-              }
-              qText.insertAdjacentElement('afterend', box);
-            }
-            const appEl = document.getElementById('app');
-            if (appEl) new MutationObserver(injectAnswer).observe(appEl, { childList: true });
-          })();
-          </script>
-        """
+        let addon = "<script>window.__SELYAGIN__=true;</script>"
         let marker = "<script src=\"/static/student.js\"></script>"
         if let r = html.range(of: marker) {
             html.replaceSubrange(r, with: addon + "\n  " + marker)
@@ -510,10 +463,11 @@ final class LocalHTTPServer: ObservableObject {
 
     private func routeGET(fd: Int32, req: HTTPRequest) {
         let path = req.path
+        let lowPath = path.lowercased()
 
         if path == "/" || path == "/index.html" { return serveStatic(fd: fd, fileName: "index.html") }
         if path == "/teacher" || path == "/teacher/" || path == "/teacher.html" { return serveStatic(fd: fd, fileName: "teacher.html") }
-        if path == "/selyagin" || path == "/selyagin/" { return renderSelyagin(fd: fd) }
+        if lowPath == "/selyagin" || lowPath == "/selyagin/" { return renderSelyagin(fd: fd) }
         if path.hasPrefix("/static/") { return serveStatic(fd: fd, fileName: String(path.dropFirst("/static/".count))) }
 
         // Авто-вход для встроенного WebView на iPhone учителя по секретному локальному токену
@@ -544,11 +498,12 @@ final class LocalHTTPServer: ObservableObject {
         if path == "/api/auth/me" {
             return sendJSON(fd: fd, obj: ["authenticated": isTeacherAuthed(req)])
         }
-        if path == "/api/student/status" {
+        if lowPath == "/api/student/status" {
             let tok = (req.query["token"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return sendJSON(fd: fd, obj: db.getStudentStatus(token: tok, includeAnswers: false))
+            let fromSelyagin = (req.headers["referer"] ?? "").lowercased().contains("/selyagin")
+            return sendJSON(fd: fd, obj: db.getStudentStatus(token: tok, includeAnswers: fromSelyagin))
         }
-        if path == "/api/selyagin/status" {
+        if lowPath == "/api/selyagin/status" {
             let tok = (req.query["token"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return sendJSON(fd: fd, obj: db.getStudentStatus(token: tok, includeAnswers: true))
         }
